@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="AWS Cloud News Dashboard - Real-time updates from official AWS sources.">
+  <title>AWS Cloud News</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="page-glow" aria-hidden="true"></div>
+  <header class="dashboard-header">
+    <div class="brand-wrap">
+      <div class="brand-icon" aria-hidden="true">
+        <span>AWS</span>
+      </div>
+      <div class="brand-text">
+        <h1>AWS Cloud News</h1>
+        <p>Real-time Updates from Official Sources</p>
+      </div>
+    </div>
+  </header>
+
+  <main class="content-shell">
+    <section class="tabs-section" aria-label="Filter by source">
+      <div id="filters" class="filter-tabs"></div>
+    </section>
+
+    <section id="news-grid" class="news-grid" aria-live="polite"></section>
+
+    <footer class="dashboard-footer">
+      <p id="last-updated">Last updated: --</p>
+    </footer>
+  </main>
+
+  <template id="card-template">
+    <a class="news-card" target="_blank" rel="noopener noreferrer">
+      <div class="card-top">
+        <span class="source-badge"></span>
+        <span class="external-icon" aria-hidden="true">↗</span>
+      </div>
+      <h2 class="card-title"></h2>
+      <p class="card-summary"></p>
+      <time class="card-date"></time>
+    </a>
+  </template>
+
+  <script>
+    const NEWS_URL = './news.json';
+    const SOURCE_ORDER = [
+      "All",
+      "AWS What's New",
+      "AWS News Blog",
+      "AWS Architecture Blog",
+      "AWS Security Blog"
+    ];
+
+    const SOURCE_CLASS = {
+      "AWS What's New": 'badge-whats-new',
+      "AWS News Blog": 'badge-news-blog',
+      "AWS Architecture Blog": 'badge-architecture',
+      "AWS Security Blog": 'badge-security'
+    };
+
+    let newsItems = [];
+    let activeFilter = 'All';
+
+    const filtersEl = document.getElementById('filters');
+    const gridEl = document.getElementById('news-grid');
+    const lastUpdatedEl = document.getElementById('last-updated');
+
+    function escapeHtml(value) {
+      return String(value)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+    }
+
+    function timeAgo(isoDate) {
+      const date = new Date(isoDate);
+      if (Number.isNaN(date.getTime())) {
+        return 'Recently';
+      }
+
+      const seconds = Math.floor((Date.now() - date.getTime()) / 1000);
+      if (seconds < 60) return 'Just now';
+      const minutes = Math.floor(seconds / 60);
+      if (minutes < 60) return `${minutes}m ago`;
+      const hours = Math.floor(minutes / 60);
+      if (hours < 24) return `${hours}h ago`;
+      const days = Math.floor(hours / 24);
+      if (days < 30) return `${days}d ago`;
+      const months = Math.floor(days / 30);
+      if (months < 12) return `${months}mo ago`;
+      const years = Math.floor(months / 12);
+      return `${years}y ago`;
+    }
+
+    function formatTimestamp(isoDate) {
+      const date = new Date(isoDate);
+      if (Number.isNaN(date.getTime())) {
+        return '--';
+      }
+      return date.toLocaleString(undefined, {
+        year: 'numeric',
+        month: 'short',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+    }
+
+    function generateSnippet(item) {
+      const plain = `${item.source} • ${item.title}`.trim();
+      if (plain.length <= 160) {
+        return plain;
+      }
+      return `${plain.slice(0, 157)}...`;
+    }
+
+    function getCounts() {
+      const counts = { All: newsItems.length };
+      for (const item of newsItems) {
+        counts[item.source] = (counts[item.source] || 0) + 1;
+      }
+      return counts;
+    }
+
+    function renderTabs() {
+      const counts = getCounts();
+      filtersEl.innerHTML = '';
+
+      SOURCE_ORDER.forEach((source) => {
+        if (source !== 'All' && !counts[source]) {
+          return;
+        }
+
+        const button = document.createElement('button');
+        button.className = `tab-btn ${activeFilter === source ? 'active' : ''}`;
+        button.type = 'button';
+        button.dataset.filter = source;
+        button.textContent = `${source} (${counts[source] || 0})`;
+        button.addEventListener('click', () => {
+          if (activeFilter === source) return;
+          activeFilter = source;
+          renderTabs();
+          renderNews();
+        });
+        filtersEl.appendChild(button);
+      });
+    }
+
+    function createSkeletonCards(count = 8) {
+      gridEl.innerHTML = '';
+      for (let i = 0; i < count; i += 1) {
+        const skeleton = document.createElement('article');
+        skeleton.className = 'news-card skeleton-card';
+        skeleton.innerHTML = `
+          <div class="skeleton skeleton-badge"></div>
+          <div class="skeleton skeleton-title"></div>
+          <div class="skeleton skeleton-title short"></div>
+          <div class="skeleton skeleton-summary"></div>
+          <div class="skeleton skeleton-summary short"></div>
+          <div class="skeleton skeleton-date"></div>
+        `;
+        gridEl.appendChild(skeleton);
+      }
+    }
+
+    function renderEmptyState(message) {
+      gridEl.innerHTML = `
+        <article class="empty-state">
+          <h2>No updates available</h2>
+          <p>${escapeHtml(message)}</p>
+        </article>
+      `;
+    }
+
+    function renderNews() {
+      const itemsToShow = activeFilter === 'All'
+        ? newsItems
+        : newsItems.filter((item) => item.source === activeFilter);
+
+      if (!itemsToShow.length) {
+        renderEmptyState('Try selecting a different source tab.');
+        return;
+      }
+
+      const template = document.getElementById('card-template');
+      gridEl.innerHTML = '';
+
+      itemsToShow.forEach((item, index) => {
+        const cardNode = template.content.firstElementChild.cloneNode(true);
+        cardNode.href = item.link;
+        cardNode.style.animationDelay = `${index * 40}ms`;
+        cardNode.classList.add('fade-up');
+
+        const badgeEl = cardNode.querySelector('.source-badge');
+        badgeEl.classList.add(SOURCE_CLASS[item.source] || 'badge-default');
+        badgeEl.textContent = item.source;
+
+        const titleEl = cardNode.querySelector('.card-title');
+        titleEl.textContent = item.title || 'Untitled update';
+
+        const summaryEl = cardNode.querySelector('.card-summary');
+        summaryEl.textContent = generateSnippet(item);
+
+        const dateEl = cardNode.querySelector('.card-date');
+        dateEl.dateTime = item.pubDate;
+        dateEl.textContent = timeAgo(item.pubDate);
+
+        gridEl.appendChild(cardNode);
+      });
+    }
+
+    async function loadNews() {
+      createSkeletonCards();
+      try {
+        const response = await fetch(NEWS_URL, { cache: 'no-store' });
+        if (!response.ok) {
+          throw new Error(`Unable to fetch news.json (${response.status})`);
+        }
+
+        const payload = await response.json();
+        if (!payload || !Array.isArray(payload.items)) {
+          throw new Error('Invalid news.json structure');
+        }
+
+        newsItems = payload.items;
+        renderTabs();
+        renderNews();
+        lastUpdatedEl.textContent = `Last updated: ${formatTimestamp(payload.lastUpdated)}`;
+      } catch (error) {
+        console.error(error);
+        renderTabs();
+        renderEmptyState('Could not load data. Run the update script and refresh.');
+        lastUpdatedEl.textContent = 'Last updated: unavailable';
+      }
+    }
+
+    loadNews();
+  </script>
+</body>
+</html>
